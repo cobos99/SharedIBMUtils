@@ -44,7 +44,11 @@ def simplify_logical_circuits(circuits: QuantumCircuit | list[QuantumCircuit], o
 
 def depth2qb(circ: NestedCircuits) -> int | npt.NDArray:
     if isinstance(circ, (list, tuple, np.ndarray)):
-        return np.array([depth2qb(c) for c in circ])
+        circ = numpy_array_of_circuits(circ)
+        ogshape = circ.shape
+        circ = circ.flatten()
+        depths = np.array([depth2qb(c) for c in circ])
+        return depths.reshape(ogshape)
     else:
         return circ.depth(lambda x: len(x.qubits)>1 and x.name!="barrier")
 

@@ -3,7 +3,6 @@ from hardware.utils.misc import numpy_array_of_witerables
 from qiskit_aer.primitives import SamplerV2, EstimatorV2
 from qiskit_ibm_runtime.ibm_backend import IBMBackend
 from qiskit.quantum_info import Pauli, SparsePauliOp
-from qiskit_aer.noise import NoiseModel
 from collections.abc import Sequence
 from qiskit_aer import AerSimulator
 from qiskit import QuantumCircuit
@@ -70,7 +69,6 @@ def simulate_estimator(circuits: QuantumCircuit, observables: Sequence[Sequence[
     estimator = EstimatorV2.from_backend(backend, options=options)
     pm = generate_preset_pass_manager(backend=backend)
     transpiled_circuits = pm.run(circuits.tolist())
-    # The observables follow the qubits of each circuit through the layout chosen by the transpiler
     job = estimator.run([(circ, [ob.apply_layout(circ.layout) for ob in observables]) for circ in transpiled_circuits])
     evs = [result.data.evs for result in job.result()]
     return evs
