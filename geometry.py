@@ -320,3 +320,13 @@ class LGTSquareLattice(Lattice):
             for y in np.arange(0, plaquette_height+0.5, 0.5):
                 coords.append((y,x))
         super().__init__(coords)
+
+    def gauge_diagonals(self):
+        diagonals = []
+        initial_coords = [(0, i+0.5) for i in range(self.plaquette_width)] + [(i+0.5, 0) for i in range(self.plaquette_height)]
+        for initial_coord in initial_coords:
+            diagonal = [initial_coord]
+            while (next_coords := (diagonal[-1][0] + 0.5, diagonal[-1][1] + 0.5)) in self.coords:
+                diagonal.append(next_coords)
+            diagonals.append(diagonal)
+        return sorted(diagonals, key=lambda cs: len(cs), reverse=True)
