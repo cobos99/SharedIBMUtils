@@ -52,7 +52,7 @@ def programs_from_circuits(circuits: circutils.NestedCircuits, shots: int = 2**1
         programs[idx] = program
     return programs
 
-def batch(backend: BackendV2, programs: Sequence[QuantumProgram], executor_options: dict | ExecutorOptions={}, jobdb: JobDB | None = None, db_args: dict = {}, verbose=True):
+def batch(backend: BackendV2, programs: Sequence[QuantumProgram], executor_options: dict | ExecutorOptions={}, jobdb: JobDB | None = None, db_args: dict = {}, verbose: bool = False):
     programs = np.array(programs, dtype=object)
     og_shape = programs.shape
     programs = programs.flatten()
@@ -68,9 +68,12 @@ def batch(backend: BackendV2, programs: Sequence[QuantumProgram], executor_optio
     if jobdb is not None:
         jobdb.add(db_args, jobs)
 
+    if verbose:
+        print(f"Submitted {len(jobs.flatten())} jobs to backend {backend.name}.")
+
     return jobs
 
-def layout_session(service: QiskitRuntimeService, backend: BackendV2, circuits: circutils.NestedCircuits, shots: int = 2**18, shape: tuple[int, ...] | None = None, executor_options: dict | ExecutorOptions = {}, transpiler_options: dict = {"optimization_level": 3}, samplex_options_func: Callable[[Samplex], dict[str, Any]] | None = None, jobdb: JobDB | None = None, db_args: dict = {}) -> np.ndarray:
+def layout_session(service: QiskitRuntimeService, backend: BackendV2, circuits: circutils.NestedCircuits, shots: int = 2**18, shape: tuple[int, ...] | None = None, executor_options: dict | ExecutorOptions = {}, transpiler_options: dict = {"optimization_level": 3}, samplex_options_func: Callable[[Samplex], dict[str, Any]] | None = None, jobdb: JobDB | None = None, db_args: dict = {}, verbose: bool = False) -> np.ndarray:
     # circuits are logical and boxed: each is transpiled against the backend characterized in the session and then
     # turned into a program as in programs_from_circuits
     _check_samplex_options_have_shape(shape, samplex_options_func)
@@ -101,4 +104,12 @@ def layout_session(service: QiskitRuntimeService, backend: BackendV2, circuits: 
     if jobdb is not None:
         jobdb.add(db_args, jobs)
 
+    if verbose:
+        print(f"Submitted {len(jobs.flatten())} jobs to backend {backend.name}.")
+
     return jobs
+
+def background_layout_session(account, device, circuits, use_fractional_gates=False, **layout_session_kwargs):
+    service = QiskitRuntimeService(**account)
+    backend = service.backend(device, use_fractional_gates=use_fractional_gates)
+    return layout_session(service, backend, circuits, **layout_session_kwargs)

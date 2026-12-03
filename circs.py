@@ -144,6 +144,7 @@ def samplomatic_build(circuits: NestedCircuits) -> tuple[npt.NDArray, npt.NDArra
     templates = numpy_array_of_circuits(templates).reshape(ogshape)
     samplexes_arr = np.empty(len(samplexes), dtype=object)
     samplexes_arr[:] = samplexes
+    templates = templates.reshape(ogshape)
     samplexes = samplexes_arr.reshape(ogshape)
     return templates.squeeze().tolist(), samplexes.squeeze().tolist()
 

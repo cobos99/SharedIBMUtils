@@ -127,8 +127,8 @@ class BackgroundRuns:
             return info | _read_json(outcome_path)
         return info | {"status": "died", "ended": None}
 
-    def status(self, last: int | None = 10) -> pd.DataFrame:
-        # One row for each of the last runs, all of them if last is None
+    def status(self, last: int | None = 10, ascending: bool = False) -> pd.DataFrame:
+        # One row for each of the last runs, all of them if last is None, newest first unless ascending
         for process in _processes:
             process.poll()
         ids = self._ids()
@@ -140,10 +140,15 @@ class BackgroundRuns:
             runtime = str(datetime.fromisoformat(ended) - datetime.fromisoformat(state["started"])) if ended is not None else None
             last_line = next((line.strip() for line in reversed(_tail(self._file(run_id, "output.log"), 5)) if line.strip()), "")
             rows.append([run_id, state["name"], state["status"], state["pid"], state["started"], runtime, last_line])
-        return pd.DataFrame(rows, columns=["id", "name", "status", "pid", "started", "runtime", "last line"]).set_index("id")
+        return pd.DataFrame(rows, columns=["id", "name", "status", "pid", "started", "runtime", "last line"]).set_index("id").sort_index(ascending=ascending)
 
-    def log(self, run_id: int, lines: int | None = 20) -> None:
-        # Prints the last lines of the run's output, all of it if lines is None
+    def log(self, run_id: int | None = None, lines: int | None = 20) -> None:
+        # Prints the last lines of the run's output, all of it if lines is None, of the most recent run if run_id is None
+        if run_id is None:
+            ids = self._ids()
+            if not ids:
+                raise ValueError(f"There are no runs in {self.folder}")
+            run_id = ids[-1]
         print("".join(_tail(self._file(run_id, "output.log"), lines)), end="")
 
     def stop(self, run_id: int, force: bool = False) -> None:
