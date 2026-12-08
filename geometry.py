@@ -6,6 +6,7 @@ from functools import cached_property
 import matplotlib.pyplot as plt
 import numpy.typing as npt
 import matplotlib as mpl
+import rustworkx as rx
 import numpy as np
 import os
 
@@ -76,7 +77,18 @@ class Lattice:
         candidate_directions = [(0, min_dist), (0, -min_dist), (min_dist, 0), (-min_dist, 0)]
         candidate_coords = coords + np.array(candidate_directions)
         return sorted([tuple(c) for c in candidate_coords if tuple(c) in self.coords])
-    
+
+    @cached_property
+    def graph(self) -> rx.PyGraph:
+        """Connectivity graph with a vertex per qubit (nodes, links and ancillas alike), whose index is the logical qubit and whose
+        payload is its coords, and an edge per pair of neighboring qubits
+        """
+        qbinds = {coords: i for i, coords in enumerate(self.coords)}
+        graph = rx.PyGraph(multigraph=False)
+        graph.add_nodes_from(self.coords)
+        graph.add_edges_from_no_data([(qbinds[coords], qbinds[neighbor]) for coords in self.coords for neighbor in self.neighborhood(coords) if coords < neighbor])
+        return graph
+
     def plot(self, scale: float = 1.5, number_qubits: bool = False, first_qubit: int | None = 0, link_boxes: bool = True, highlighted_qubits: Sequence[int] | None = None, colors: ColorType | list[ColorType] | npt.NDArray | None = None, filepath: str | os.PathLike | None = None) -> None:
         plt.rc("font", family="serif")
         node_x = np.array([n[1] for n in self.node_coords], dtype=int)
