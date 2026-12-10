@@ -65,18 +65,51 @@ class Lattice:
     def __len__(self) -> int:
         return len(self.coords)
 
-    def coords_to_logical_qb(self, coords: Coords | Sequence[Coords]) -> int | list[int]:
-        if isinstance(coords, tuple):
-            coords = [tuple(coords)]
-        to_return = [self.coords.index((coord[0], coord[1])) for coord in coords]
+    def coords_to_logical_qb(self, coords: Coords | int | Sequence[Coords | int] | npt.NDArray) -> int | list[int]:
+        """Logical qubit of each entry of coords, which is either a (row, column) tuple or already a logical qubit index"""
+        if isinstance(coords, (tuple, int, np.integer)):
+            coords = [coords]
+        to_return = []
+        for coord in coords:
+            if isinstance(coord, (int, np.integer)):
+                if not 0 <= coord < len(self.coords):
+                    raise ValueError(f"Logical qubit {coord} is out of range for a lattice of {len(self.coords)} qubits")
+                to_return.append(int(coord))
+            else:
+                to_return.append(self.coords.index((coord[0], coord[1])))
         return to_return if len(to_return) > 1 else to_return[0]
+
+    def qbinds_to_coords(self, qbinds: int | Coords | Sequence[int | Coords] | npt.NDArray) -> Coords | list[Coords]:
+        """Coordinates of each entry of qbinds, which is either a logical qubit index or already a (row, column) tuple"""
+        qbinds = self.coords_to_logical_qb(qbinds)
+        return [self.coords[q] for q in qbinds] if isinstance(qbinds, list) else self.coords[qbinds]
 
     def neighborhood(self, coords: Coords) -> list[Coords]:
         """Returns the coordinates of the qubits connected to the qubit at coords"""
+        coords = self.qbinds_to_coords(coords)
         min_dist = 0.5 if len(self.link_coords) > 0 or len(self.ancilla_coords) > 0 else 1
         candidate_directions = [(0, min_dist), (0, -min_dist), (min_dist, 0), (-min_dist, 0)]
         candidate_coords = coords + np.array(candidate_directions)
         return sorted([tuple(c) for c in candidate_coords if tuple(c) in self.coords])
+
+    def increase_region_radius(self, region: list[Coords], radius: int) -> list[Coords]:
+        region = self.qbinds_to_coords(region)
+        if not isinstance(region, list):
+            region = [region]
+        explored_coords = set()
+        last_border = set(region)
+        final_region = set(region)
+        for i in range(radius):
+            new_border = set()
+            for coords in last_border:
+                neighbors = self.neighborhood(coords)
+                for neighbor in neighbors:
+                    if neighbor not in explored_coords:
+                        new_border.add(neighbor)
+            final_region |= new_border
+            explored_coords |= last_border
+            last_border = new_border
+        return sorted(list(final_region))
 
     @cached_property
     def graph(self) -> rx.PyGraph:
