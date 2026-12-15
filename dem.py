@@ -109,6 +109,12 @@ def nearest_probability_vectors(quasi: npt.NDArray[np.float64]) -> npt.NDArray[n
     theta = np.take_along_axis(cumsum, rho[..., None], axis=-1) / (rho[..., None] + 1)
     return np.maximum(quasi - theta, 0)
 
+def safe_inverse(array: npt.NDArray[np.float64], eps: float | None = None) -> npt.NDArray[np.float64]:
+    if eps is not None:
+        return 1 / np.maximum(array, eps)
+    else:
+        return np.divide(1, array, out=np.zeros_like(array), where=array != 0)
+
 def mitigate(job_bits: npt.NDArray[np.bool_], cal_bits: npt.NDArray[np.bool_], cal_basis_state: int = 0, marginal_lattice: geometry.Lattice | None = None, marginal_region: list[geometry.Coords] | None = None, eps: float | None = None, project: bool=True):
     # cal_basis_state is the noiseless output bitstring of the calibration circuit as an integer, with qubit 0 as the most
     # significant bit, as in SamplesDistribution.from_bits
@@ -134,16 +140,32 @@ def mitigate(job_bits: npt.NDArray[np.bool_], cal_bits: npt.NDArray[np.bool_], c
     cal_pv = cal_samples.to_dense_prob()
     fhwt_job = hadamard_transform(job_pv, inverse=False)
     fhwt_cal = hadamard_transform(cal_pv, inverse=False)
-    if eps is not None:
-        inv_fhwt_cal = 1 / np.maximum(fhwt_cal, eps)
-    else:
-        inv_fhwt_cal = np.divide(1, fhwt_cal, out=np.zeros_like(fhwt_cal), where=fhwt_cal != 0)
+    inv_fhwt_cal = safe_inverse(fhwt_cal, eps)
     fhwt_mitigated = fhwt_job * inv_fhwt_cal
     mitigated_pv = hadamard_transform(fhwt_mitigated, inverse=True)
     if project:
         mitigated_pv = nearest_probability_vectors(mitigated_pv)
     return SamplesDistribution.from_dict({i: v for i, v in enumerate(mitigated_pv) if v != 0}, bits=job_samples.bits)
 
+def sample_overhead(cal_bits: npt.NDArray[np.bool_], cal_basis_state: int = 0, marginal_lattice: geometry.Lattice | None = None, marginal_region: list[geometry.Coords] | None = None, eps: float | None = None) -> float:
+    cal_bits = np.array(cal_bits, dtype=np.bool_)
+    if cal_bits.ndim < 2:
+        raise ValueError(f"cal_bits must be at least a 2D array, got {cal_bits.ndim}D")
+    n = cal_bits.shape[-1]
+    if not 0 <= cal_basis_state < 2**n:
+        raise ValueError(f"cal_basis_state must be a basis state of {n} qubits, got {cal_basis_state}")
+    if eps is not None and not 0 < eps < 1:
+        raise ValueError(f"eps must be in (0, 1), got {eps}")
+    cal_samples = SamplesDistribution.from_bits(cal_bits).to_first_coord(cal_basis_state)
+    if marginal_region is not None:
+        if marginal_lattice is None:
+            raise ValueError("marginal_lattice must be provided when marginal_region is specified")
+        cal_samples = cal_samples.marginal_dict(marginal_lattice, marginal_region)
+    cal_pv = cal_samples.to_dense_prob()
+    fhwt_cal = hadamard_transform(cal_pv, inverse=False)
+    inv_fhwt_cal = safe_inverse(fhwt_cal, eps)
+    return np.abs(hadamard_transform(inv_fhwt_cal, inverse=True)).sum()
+    
 def bootstrap_observables(job_bits: npt.NDArray[np.bool_], cal_bits: npt.NDArray[np.bool_], observables: Sequence[Sequence[geometry.Coords | int]], cal_basis_state: int = 0, marginal_lattice: geometry.Lattice | None = None, marginal_region: list[geometry.Coords] | None = None, eps: float | None = None, project: bool = True, n_resamples: int = 1000, rng: np.random.Generator | int | None = None, max_batch_entries: int = 2**22) -> npt.NDArray[np.float64]:
     # Empirical bootstrap, as in the Supp. Mat. of arXiv:2505.20387, of the mitigated expectation values of the Z strings on the
     # qubits of each observable, given as coords or logical qubits, which must lie in marginal_region if given. Every resample
@@ -194,10 +216,7 @@ def bootstrap_observables(job_bits: npt.NDArray[np.bool_], cal_bits: npt.NDArray
         size = min(batch_size, n_resamples - start)
         fhwt_job = hadamard_transform(rng.multinomial(job_shots, job_pv, size=size) / job_shots, inverse=False)
         fhwt_cal = hadamard_transform(rng.multinomial(cal_shots, cal_pv, size=size) / cal_shots, inverse=False)
-        if eps is not None:
-            inv_fhwt_cal = 1 / np.maximum(fhwt_cal, eps)
-        else:
-            inv_fhwt_cal = np.divide(1, fhwt_cal, out=np.zeros_like(fhwt_cal), where=fhwt_cal != 0)
+        inv_fhwt_cal = safe_inverse(fhwt_cal, eps)
         # The expectation values of the Z strings are the Hadamard transform of the mitigated distributions
         fhwt_mitigated = fhwt_job * inv_fhwt_cal
         if project:

@@ -95,7 +95,7 @@ def from_bits(bits: npt.NDArray[np.bool_], diag_observables: Sequence[Pauli | st
         confidence_intervals = confidence_intervals.real
     return expectation_values, confidence_intervals
 
-def from_quantum_program(job: RuntimeJobV2 | SavedJob, diag_observables: Sequence[Pauli | str], confidence: float | None = None, bootstrap_samples: int = 1000, register: str = "meas", non_markovian_post_strategy: Literal["none", "node", "edge"] = "none", service: QiskitRuntimeService | None = None) -> npt.NDArray | tuple[npt.NDArray, npt.NDArray]:
+def from_job(job: RuntimeJobV2 | SavedJob, diag_observables: Sequence[Pauli | str], confidence: float | None = None, bootstrap_samples: int = 1000, register: str = "meas", non_markovian_post_strategy: Literal["none", "node", "edge"] = "none", service: QiskitRuntimeService | None = None) -> npt.NDArray | tuple[npt.NDArray, npt.NDArray]:
     result = job.result if isinstance(job, SavedJob) else job.result()
     if not isinstance(result, QuantumProgramResult):
         raise ValueError("The job result is not a QuantumProgramResult")

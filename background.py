@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping, Sequence
 from types import FunctionType
 from collections import deque
 from datetime import datetime
-from typing import Any
+from typing import IO, Any
 import pandas as pd
 import subprocess
 import psutil
@@ -17,8 +17,18 @@ import os
 # The child puts the launching interpreter's import paths first, so it resolves every module as the notebook does
 _BOOTSTRAP = f"import sys; sys.path[:0] = sys.argv[2:]; from {__name__} import _run; _run(sys.argv[1])"
 
-# Polled by status so that children which finished while the launching kernel is alive do not linger as zombies
-_processes: list[subprocess.Popen] = []
+# Run by _detach in an intermediate process, which starts the command in its own session with the intermediate's stderr
+# as its stdout and stderr, and prints the command's pid and creation time
+_DETACH = "import subprocess, psutil, sys; pid = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=2, stderr=2, start_new_session=True).pid; print(pid, psutil.Process(pid).create_time())"
+
+def _detach(command: list[str], output: int | IO[bytes]) -> tuple[int, float]:
+    # Starts command, with its stdout and stderr in output, and returns its pid and creation time. The intermediate
+    # process exits at once, so the command is reparented to launchd instead of being a descendant of the kernel.
+    # Jupyter frontends such as VS Code signal every descendant of the kernel, whatever its session, when the kernel is
+    # interrupted, restarted or shut down. Jupyter kernels force colored output, which would fill output with escape codes
+    result = subprocess.run([sys.executable, "-c", _DETACH, *command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=output, check=True, env=os.environ | {"PYTHON_COLORS": "0"})
+    pid, create_time = result.stdout.split()
+    return int(pid), float(create_time)
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
@@ -72,8 +82,9 @@ def _run(run_dir: str) -> None:
         _write_json(os.path.join(run_dir, "outcome.json"), {"status": status, "ended": _now()})
 
 class BackgroundRuns:
-    # Each run calls a function in its own process and session, so it outlives the kernel that launched it. Its files
-    # are in folder/<id>: run.json, output.log with its stdout and stderr, and outcome.json once the function returns
+    # Each run calls a function in its own process and session, which is not a descendant of the kernel that launched it,
+    # so the run is neither interrupted nor killed with the kernel. Its files are in folder/<id>: run.json, output.log
+    # with its stdout and stderr, and outcome.json once the function returns
     def __init__(self, folder: str | os.PathLike) -> None:
         self.folder = os.fspath(folder)
         os.makedirs(self.folder, exist_ok=True)
@@ -101,20 +112,18 @@ class BackgroundRuns:
             with open(os.path.join(run_dir, "payload.pkl"), "wb") as f:
                 f.write(payload.getbuffer())
             with open(os.path.join(run_dir, "output.log"), "wb") as log:
-                # Jupyter kernels force colored output, which would fill the log with escape codes
-                process = subprocess.Popen([sys.executable, "-u", "-c", _BOOTSTRAP, run_dir, *sys.path], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=os.environ | {"PYTHON_COLORS": "0"})
+                pid, create_time = _detach([sys.executable, "-u", "-c", _BOOTSTRAP, run_dir, *sys.path], log)
         except BaseException:
             shutil.rmtree(run_dir)
             raise
-        _processes.append(process)
         _write_json(self._file(run_id, "run.json"), {
             "name": name if name is not None else getattr(target, "__qualname__", repr(target)),
-            "pid": process.pid,
-            "create_time": psutil.Process(process.pid).create_time(),
+            "pid": pid,
+            "create_time": create_time,
             "started": _now(),
         })
         if caffeinate:
-            _processes.append(subprocess.Popen(["caffeinate", "-i", "-w", str(process.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
+            _detach(["caffeinate", "-i", "-w", str(pid)], subprocess.DEVNULL)
         return run_id
 
     def state(self, run_id: int) -> dict[str, Any]:
@@ -129,8 +138,6 @@ class BackgroundRuns:
 
     def status(self, last: int | None = 10, ascending: bool = False) -> pd.DataFrame:
         # One row for each of the last runs, all of them if last is None, newest first unless ascending
-        for process in _processes:
-            process.poll()
         ids = self._ids()
         ids = ids if last is None else ids[max(len(ids) - last, 0):]
         rows = []
