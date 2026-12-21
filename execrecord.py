@@ -13,6 +13,8 @@ class ExecutionRecord:
             self.df = pd.read_excel(filepath)
             if not all(argcol == col for argcol, col in zip(columns, self.df.columns)):
                 raise ValueError(f"Columns in the file do not match the provided columns.")
+            # Columns beyond those in the file are appended, empty in the existing rows
+            self.df = self.df.reindex(columns=[*self.df.columns, *list(columns)[len(self.df.columns):]])
         else:
             self.df = pd.DataFrame(columns=columns)
             self.df.to_excel(filepath, index=False)

@@ -1,13 +1,13 @@
-from qiskit.converters import circuit_to_instruction, dag_to_circuit, circuit_to_dag
+from qiskit_addon_utils.noise_management.post_selection.transpiler.passes import AddPostSelectionMeasures, AddSpectatorMeasures
 from samplomatic.transpiler import generate_boxing_pass_manager
 from qiskit.transpiler import generate_preset_pass_manager
 from samplomatic.utils import find_unique_box_instructions
-# qiskit.circuit re-exports CircuitInstruction as a plain variable, which type checkers reject as a type,
-# so import it from the compiled module that defines it
 from qiskit._accelerate.circuit import CircuitInstruction
 from hardware.utils.misc import numpy_array_of_witerables
 from qiskit.transpiler.passes import RemoveBarriers
 from collections.abc import Callable, Iterable
+from qiskit.converters import circuit_to_dag
+from qiskit.transpiler import PassManager
 from qiskit.dagcircuit import DAGCircuit
 from qiskit.providers import BackendV2
 from qiskit.circuit import Annotation
@@ -79,6 +79,15 @@ def get_pauli_string_basischange(pauli: Pauli | str) -> QuantumCircuit:
                 pass
     return change_of_basis
 
+def measure_in_basis(circuit: QuantumCircuit, basis: Pauli | str) -> QuantumCircuit:
+    # Every qubit is measured in its Pauli of basis, with I read as Z. A str is a Qiskit Pauli label, which puts qubit 0 last
+    basis = Pauli(basis)
+    if basis.num_qubits != circuit.num_qubits:
+        raise ValueError(f"basis acts on {basis.num_qubits} qubits, but the circuit has {circuit.num_qubits}")
+    measured = circuit.compose(get_pauli_string_basischange(basis))
+    measured.measure_all()
+    return measured
+
 def choose_layout_from_longest_circuit(backend: BackendV2, circuits: NestedCircuits) -> dict[int, int]:
     circuits = numpy_array_of_circuits(circuits).flatten()
     depths = depth2qb(circuits)
@@ -147,6 +156,18 @@ def samplomatic_build(circuits: NestedCircuits) -> tuple[npt.NDArray, npt.NDArra
     templates = templates.reshape(ogshape)
     samplexes = samplexes_arr.reshape(ogshape)
     return templates.squeeze().tolist(), samplexes.squeeze().tolist()
+
+def add_non_markovian_checks(circuits: NestedCircuits, backend: BackendV2) -> npt.NDArray:
+    circuits = numpy_array_of_circuits(circuits)
+    ogshape = circuits.shape
+    circuits = circuits.flatten().tolist()
+    nm_pm = non_markovian_pm = PassManager([
+        AddSpectatorMeasures(backend.coupling_map),
+        AddPostSelectionMeasures(x_pulse_type="rx"),
+    ])
+    checked_circuits = nm_pm.run(circuits)
+    checked_circuits = numpy_array_of_circuits(checked_circuits).reshape(ogshape)
+    return checked_circuits.squeeze().tolist()
 
 def append_with_barrier(c1: QuantumCircuit, c2: QuantumCircuit) -> QuantumCircuit:
     if c1.num_qubits != c2.num_qubits:
