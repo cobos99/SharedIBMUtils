@@ -6,14 +6,16 @@ from qiskit_ibm_runtime.results import QuantumProgramResult
 from qiskit_ibm_runtime.json import RuntimeDecoder
 from hardware.utils.circs import depth2qb
 from collections.abc import Sequence
-from typing import Any, NamedTuple
+from dataclasses import dataclass
+from typing import Any
 import numpy as np
 import json
 import os
 
 type Batch = dict[str, Any]
 
-class SavedJob(NamedTuple):
+@dataclass
+class SavedJob:
     job_id: str
     backend: str | None
     inputs: dict[str, Any]
@@ -46,13 +48,13 @@ def load_jobs_from_local_or_ibmq(job_ids: Sequence[str], ibmq_service: QiskitRun
         local_path = os.path.join(jobs_local_folder, f"{job_id}.json")
         if os.path.exists(local_path):
             if verbose:
-                print(f"Loading job {job_id} from local file {local_path}")
+                print(f"\rLoading job {job_id} from local file {local_path}".ljust(150), end="")
             jobs.append(load_job(local_path))
         else:
             if ibmq_service is None:
                 raise ValueError(f"Job {job_id} is not saved in {local_path} and no ibmq_service was given to download it")
             if verbose:
-                print(f"Loading job {job_id} from IBM Cloud")
+                print(f"\rLoading job {job_id} from IBM Cloud".ljust(150), end="")
             this_job = ibmq_service.job(job_id=job_id)
             save_job(this_job, local_path)
             jobs.append(load_job(local_path))
@@ -141,20 +143,26 @@ class JobDB:
                 return i
         raise ValueError("No batch found with the provided data")
 
-    def load_by_params(self, batch_args: dict[str, Any], ibmq_service: QiskitRuntimeService | None = None, limit: int = 10) -> list[list[RuntimeJobV2 | SavedJob]]:
+    def load_by_params(self, batch_args: dict[str, Any], ibmq_service: QiskitRuntimeService | None = None, limit: int = 10, verbose: bool = False) -> list[list[RuntimeJobV2 | SavedJob]]:
         jobs_objs = []
         batches = [self._data[i] for i in self._search_batches_indices_by_params(batch_args, limit)]
-        for batch in batches:
+        for batch in batches[::-1]:
             this_jobs_ids = [job["job_id"] for job in batch["jobs"]]
-            jobs_objs.append(load_jobs_from_local_or_ibmq(this_jobs_ids, ibmq_service, self.jobs_local_folder))
+            this_batch_jobs = load_jobs_from_local_or_ibmq(this_jobs_ids, ibmq_service, self.jobs_local_folder, verbose)
+            this_batch_jobs = np.array(this_batch_jobs, dtype=object).reshape(batch["jobs_shape"])
+            jobs_objs.append(this_batch_jobs)
         return jobs_objs
-    
-    def load_by_id(self, id: int, ibmq_service: QiskitRuntimeService | None = None) -> list[RuntimeJobV2 | SavedJob]:
+
+    def load_by_id(self, id: int, ibmq_service: QiskitRuntimeService | None = None, verbose: bool = False) -> list[RuntimeJobV2 | SavedJob]:
         data = self._data[self._search_batch_index_by_id(id)]
         jobs_ids = [job["job_id"] for job in data["jobs"]]
-        return load_jobs_from_local_or_ibmq(jobs_ids, ibmq_service, self.jobs_local_folder)
+        this_batch_jobs = load_jobs_from_local_or_ibmq(jobs_ids, ibmq_service, self.jobs_local_folder, verbose)
+        this_batch_jobs = np.array(this_batch_jobs, dtype=object).reshape(data["jobs_shape"])
+        return this_batch_jobs
 
-    def load_by_data(self, data: Batch, ibmq_service: QiskitRuntimeService | None = None) -> list[RuntimeJobV2 | SavedJob]:
+    def load_by_data(self, data: Batch, ibmq_service: QiskitRuntimeService | None = None, verbose: bool = False) -> list[RuntimeJobV2 | SavedJob]:
         data = self._data[self._search_batch_index_by_data(data)]
         jobs_ids = [job["job_id"] for job in data["jobs"]]
-        return load_jobs_from_local_or_ibmq(jobs_ids, ibmq_service, self.jobs_local_folder)
+        this_batch_jobs = load_jobs_from_local_or_ibmq(jobs_ids, ibmq_service, self.jobs_local_folder, verbose)
+        this_batch_jobs = np.array(this_batch_jobs, dtype=object).reshape(data["jobs_shape"])
+        return this_batch_jobs
